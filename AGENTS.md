@@ -85,3 +85,4 @@ Load details only when needed, relative to `~/.agents/agent-rules/` after instal
 | Rust | [rules/scoped/rust.md](rules/scoped/rust.md) |
 | Solana programs | [rules/scoped/solana.md](rules/scoped/solana.md) |
 | Solidity | [rules/scoped/solidity.md](rules/scoped/solidity.md) |
+| Terraform | [rules/scoped/terraform.md](rules/scoped/terraform.md) |

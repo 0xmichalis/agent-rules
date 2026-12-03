@@ -84,6 +84,7 @@ After install, resolve those links under `~/.agents/agent-rules/`.
 | Editing Rust | [rules/scoped/rust.md](rules/scoped/rust.md) |
 | Working on a Solana program | [rules/scoped/solana.md](rules/scoped/solana.md) |
 | Editing Solidity | [rules/scoped/solidity.md](rules/scoped/solidity.md) |
+| Editing or applying Terraform | [rules/scoped/terraform.md](rules/scoped/terraform.md) |
 | Designing indexes or diagnosing a slow query | [skills/sql-indexes/SKILL.md](skills/sql-indexes/SKILL.md) |
 | Needing detailed GitHub CLI recipes | [skills/github-cli/SKILL.md](skills/github-cli/SKILL.md) |
 
