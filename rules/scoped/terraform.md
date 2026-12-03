@@ -1,7 +1,9 @@
 ---
 paths:
   - "**/*.tf"
+  - "**/*.tf.json"
   - "**/*.tfvars"
+  - "**/*.tfvars.json"
   - "**/*.tftest.hcl"
 ---
 
@@ -20,8 +22,8 @@ Warn before continuing when a change, plan or command matches one of these.
   placeholder version is tracked, guard it with a postcondition. Test on a
   throwaway object before trusting write-only arguments to protect an import.
 * Prefer `import` blocks to `terraform import`. The command writes state at
-  once, before any review or check. A block is planned, and a failing condition
-  stops it before state is written.
+  once, before any review or check. A block is planned, and a condition that
+  fails during planning stops it before state is written.
 * "No changes" is not evidence of what state holds: `ignore_changes` hides the
   difference. Inspect state, printing names and lengths, never values.
 * Removing a block, a `for_each` key or a `count` element destroys the object.
@@ -38,14 +40,15 @@ Warn before continuing when a change, plan or command matches one of these.
   repository and delete it after the apply. Versioned state keeps old
   generations, so rotate a credential after removing it from state.
 * Refresh reads every tracked object with your credentials, secret payloads
-  included. Use `-refresh=false` to check stored state only, and `-lock=false`
-  only for a plan that will not be applied.
+  included. `-refresh=false` skips managed resources only: data sources are
+  still read. Use `-lock=false` only for a plan that will not be applied.
 * A module change reaches every caller. List callers by the module's source path
   and plan each one; keep `required_version` consistent across them.
 * Apply from the merged default branch. An apply from a feature branch leaves
   state ahead of it, and the next apply from the default branch reverts or
   destroys the difference.
-* After a `-target` apply, run a full plan and expect it to be empty.
+* After a `-target` apply, run a full plan and account for every change that
+  remains.
 
 References: [sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data),
 [import blocks](https://developer.hashicorp.com/terraform/language/import),
