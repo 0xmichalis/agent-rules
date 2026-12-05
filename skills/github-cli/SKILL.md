@@ -18,8 +18,12 @@ in angle brackets is a placeholder you substitute before running.
 
   ```bash
   gh pr view --json url,headRefOid,reviewDecision,statusCheckRollup \
-    --jq '{url, headRefOid, reviewDecision, checks: [.statusCheckRollup[] |
-      {name: (.name // .context), state: ((.conclusion | select(length > 0)) // .status // .state)}]}'
+    --jq '{url, headRefOid, reviewDecision, checks: [
+      .statusCheckRollup[] | {
+        name: (.name // .context),
+        state: ((.conclusion | select(length > 0)) // .status // .state)
+      }
+    ]}'
   ```
 
 * When a GitHub link isn't reachable by web search, fetch it with `gh`.
