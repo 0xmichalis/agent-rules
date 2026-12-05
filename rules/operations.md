@@ -17,6 +17,11 @@
   Never one templated command set with a stack placeholder. Inspect the plan
   before applying; honor project-specific execution permissions and refresh
   behavior. Never assume planning has no side effects.
+* Start desktop user units and timers that read the login keyring (`gh`,
+  libsecret, Python `keyring`, Proton Bridge) from `graphical-session.target`,
+  or use the app's own autostart. Units started from `default.target`, and
+  persistent timers under `timers.target`, run before PAM unlocks the keyring,
+  so it stays locked and other apps hang on password prompts.
 * Separate CI workflow steps with one blank line.
 * Use the appropriate CLI for a one-off operational action rather than adding
   temporary deployment flags. Permanent managed resources and repeatable
