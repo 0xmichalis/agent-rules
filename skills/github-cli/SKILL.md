@@ -13,6 +13,13 @@ in angle brackets is a placeholder you substitute before running.
 
 ## Reading
 
+* To triage a pull request, run `scripts/pr_summary.py` from this skill with
+  Python 3 and the full GitHub.com PR URL. It uses the authenticated `gh` CLI
+  and returns the head SHA, failed and pending checks, and open review threads
+  with links. Each connection reports whether scanning finished. Counts on an
+  incomplete connection cover only scanned items, and links are capped at 12
+  per connection. Follow the relevant links or use the endpoints below when
+  full conversation content is needed.
 * When a GitHub link isn't reachable by web search, fetch it with `gh`.
 * `gh issue view <id> --comments` — always read the comments, not just the
   issue body.
