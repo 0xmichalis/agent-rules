@@ -13,6 +13,19 @@ in angle brackets is a placeholder you substitute before running.
 
 ## Reading
 
+* From a checkout on the PR branch, fetch its head, review decision and
+  check states in one call. Use the paginated reads below for review comments.
+
+  ```bash
+  gh pr view --json url,headRefOid,reviewDecision,statusCheckRollup \
+    --jq '{url, headRefOid, reviewDecision, checks: [
+      .statusCheckRollup[] | {
+        name: (.name // .context),
+        state: ((.conclusion | select(length > 0)) // .status // .state)
+      }
+    ]}'
+  ```
+
 * When a GitHub link isn't reachable by web search, fetch it with `gh`.
 * `gh issue view <id> --comments` — always read the comments, not just the
   issue body.
