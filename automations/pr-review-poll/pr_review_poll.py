@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Start Orca agent review sessions for pull requests you are asked to review in Slack.
 
-A systemd user timer calls `run` every minute. `run` wakes or retires the review
-sessions it started, searches Slack with a restricted headless model, and starts
-queued and newly requested reviews. `submit` applies input validation,
+An Orca automation starts the poll service every minute. `run` wakes or retires
+the review sessions it started, searches Slack with a restricted headless model,
+and starts queued and newly requested reviews. `submit` applies input validation,
 deduplication, GitHub checks, the concurrency cap and the review prompt.
 Each review runs as an Orca agent tab in
 the workspace that contains REVIEW_CWD. No Slack text reaches a review session's
@@ -27,10 +27,10 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 
-POLL_MODEL = "claude-haiku-5-5"
+CLAUDE_POLL_MODEL = "claude-haiku-5-5"
 CODEX_POLL_MODEL = "gpt-6.1-terra"
-CODEX_REVIEW = ("codex", "gpt-6.2-sol", "xhigh")
-REVIEW_DEFAULTS = {"REVIEW_AGENT": "claude", "REVIEW_MODEL": "claude-opus-5-5", "REVIEW_EFFORT": "xhigh"}
+CLAUDE_REVIEW = ("claude", "claude-opus-5-5", "xhigh")
+REVIEW_DEFAULTS = {"REVIEW_AGENT": "codex", "REVIEW_MODEL": "gpt-6.2-sol", "REVIEW_EFFORT": "xhigh"}
 PROMPT_DELIVERED = ("journaled", "handed-to-terminal")
 SLACK_SEARCH_TOOL = "mcp__claude_ai_Slack__slack_search_public_and_private"
 CODEX_SLACK_SEARCH_TOOL = "slack.slack_search_public_and_private"
@@ -117,10 +117,6 @@ class InputError(ValueError):
 
 class PollError(RuntimeError):
     """A poll failure whose message can be logged without provider output."""
-
-
-class ClaudeUnavailable(PollError):
-    """A missing Claude executable or a quota rejection permits fallback."""
 
 
 # Failures that one run can log and retry later.
@@ -341,7 +337,7 @@ class Host:
         # The session returns Slack values as structured output instead of passing
         # them to a command, so it gets no tool that runs one.
         command = [
-            "claude", "-p", "--restricted", "--model", POLL_MODEL, "--effort", "low",
+            "claude", "-p", "--restricted", "--model", CLAUDE_POLL_MODEL, "--effort", "low",
             "--permission-mode", "dontAsk", "--tools", "ToolSearch", "--no-session-persistence",
             "--output-format", "stream-json", "--verbose", "--json-schema", json.dumps(POLL_SCHEMA),
             "--allowedTools", *allowed_tools,
@@ -459,11 +455,11 @@ class Host:
                 if item.get("type") == "agent_message":
                     output = item.get("text")
         if result.returncode or not completed:
-            raise PollError(f"Codex fallback poll failed (exit code {result.returncode})")
+            raise PollError(f"Codex poll failed (exit code {result.returncode})")
         try:
             return json.loads(output)
         except (TypeError, ValueError):
-            raise PollError("the Codex fallback poll returned no structured output") from None
+            raise PollError("the Codex poll returned no structured output") from None
 
     def notify(self, title, body):
         if not shutil.which("gdbus"):
@@ -883,21 +879,21 @@ class Dispatcher:
 
     def poll_requests(self, filter_prompt, arguments, user):
         try:
-            return self.poll_with_claude(filter_prompt, arguments)
-        except ClaudeUnavailable as claude_error:
+            return self.poll_with_codex(filter_prompt, arguments, user)
+        except PollError as codex_error:
             if self.configured_reviewer[0] in ("claude", "codex"):
                 self.reviewer = None
-            self.log("poll_fallback", agent="codex", reason=str(claude_error))
+            self.log("poll_fallback", agent="claude", reason=str(codex_error))
             try:
-                requests = self.poll_with_codex(filter_prompt, arguments, user)
-            except PollError as codex_error:
-                raise PollError(f"{claude_error}. {codex_error}") from None
-        self.reviewer = CODEX_REVIEW if self.configured_reviewer[0] == "claude" else self.configured_reviewer
+                requests = self.poll_with_claude(filter_prompt, arguments)
+            except PollError as claude_error:
+                raise PollError(f"{codex_error}. {claude_error}") from None
+        self.reviewer = CLAUDE_REVIEW if self.configured_reviewer[0] == "codex" else self.configured_reviewer
         return requests
 
     def poll_with_claude(self, filter_prompt, arguments):
         if not self.host.has_cli("claude"):
-            raise ClaudeUnavailable("claude executable not found on PATH")
+            raise PollError("claude executable not found on PATH")
         search_prompt = CLAUDE_SEARCH_PROMPT.format(tool=SLACK_SEARCH_TOOL, arguments=json.dumps(arguments))
         prompt = f"{POLL_INSTRUCTIONS}\n{search_prompt}\n{filter_prompt}"
         env = dict(os.environ)
@@ -909,7 +905,7 @@ class Dispatcher:
         except subprocess.TimeoutExpired:
             raise PollError(f"claude did not finish within {POLL_TIMEOUT_SECONDS} seconds") from None
         except FileNotFoundError:
-            raise ClaudeUnavailable("claude executable could not be found at startup") from None
+            raise PollError("claude executable could not be found at startup") from None
         except OSError:
             raise PollError("claude could not start") from None
         summary = summarize_poll(result.stdout)
@@ -917,11 +913,11 @@ class Dispatcher:
         failed = result.returncode != 0 or summary["is_error"]
         limited = failed and summary["rate_limited"]
         self.log(
-            "polled", agent="claude", model=POLL_MODEL, after=int(arguments["after"]), returncode=result.returncode,
+            "polled", agent="claude", model=CLAUDE_POLL_MODEL, after=int(arguments["after"]), returncode=result.returncode,
             searched=searched, cost_usd=summary["cost_usd"], rate_limited=limited,
         )
         if limited:
-            raise ClaudeUnavailable("Claude is rate-limited")
+            raise PollError("Claude is rate-limited")
         if failed:
             raise PollError(f"claude poll failed (exit code {result.returncode})")
         if not searched:
@@ -934,11 +930,11 @@ class Dispatcher:
         try:
             output = self.host.poll_codex(filter_prompt, arguments, user, cwd=str(self.state_dir))
         except subprocess.TimeoutExpired:
-            raise PollError("Codex fallback poll timed out") from None
+            raise PollError("Codex poll timed out") from None
         except FileNotFoundError:
             raise PollError("codex executable could not be found at startup") from None
         except (OSError, KeyError, ValueError, TypeError):
-            raise PollError("Codex fallback poll could not read account or Slack data") from None
+            raise PollError("Codex poll could not read account or Slack data") from None
         requests = self.get_requests(output)
         self.log("polled", agent="codex", model=CODEX_POLL_MODEL, after=int(arguments["after"]), searched=True)
         return requests

@@ -90,8 +90,8 @@ After install, resolve those links under `~/.agents/agent-rules/`.
 
 ## Automations
 
-- [automations/pr-review-poll](automations/pr-review-poll/README.md) starts a
-  Claude Code review session when someone asks for your review in Slack.
+- [automations/pr-review-poll](automations/pr-review-poll/README.md) starts an
+  Orca review session when someone asks for your review in Slack.
 
 The installer copies automations with the rules; enabling each one is a
 separate, opt-in step.

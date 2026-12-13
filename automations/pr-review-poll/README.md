@@ -6,28 +6,24 @@ Slack account.
 
 ## How it works
 
-A systemd user timer runs `pr_review_poll.py run` every minute; systemd never
-starts a run while the previous one is still going. Each run has three steps.
+Orca starts the systemd user service every minute. The service runs
+`pr_review_poll.py run` and systemd coalesces requests while it is still going.
+Each run has three steps.
 
 1. Housekeeping. Every three minutes it checks the pull requests of the sessions
    it started. New commits, new comments from people or a new Slack request are
    sent to the session's agent as a message; a busy agent takes it after its
    current turn. When all of a session's pull requests have merged or closed,
    its tab is closed.
-2. Poll. A headless Claude Haiku session in restricted mode searches Slack for
-   messages that mention you, starting 30 minutes before the last successful
-   poll, because Slack search can return a message minutes after it was posted.
-   Messages already handled in that window are listed in the prompt. It returns
-   the permalink, author and pull request links of each message that links a
-   pull request as structured output. It has no tool that runs commands, and it
-   ignores your settings files. A run that did not make exactly the search it
-   was given, or returned no structured output, counts as failed and leaves
-   that starting point alone. If the `claude` executable is missing or Claude
-   reports a rate limit, the script looks for `codex` on its `PATH`. If Codex
-   has included usage available, the script searches Slack through the connected
-   Codex account and uses GPT-6.1 Terra to extract the requests. The fallback
-   model receives search results as data with command tools and connectors
-   disabled.
+2. Poll. The script checks Codex included usage and searches the connected
+   Slack account for mentions of you starting 30 minutes before the last
+   successful poll. The overlap allows for Slack search indexing delays.
+   GPT-6.1 Terra extracts permalinks, authors and pull request links from the
+   results, with command tools and connectors disabled. If Codex is unavailable
+   or the poll fails, a restricted Claude Haiku session runs the same search
+   with only the Slack search tool allowed. Both paths return structured
+   requests and exclude messages already handled. If both polls fail, the
+   next run retries from the same cursor.
 3. Submit. The dispatcher validates the permalink, author and pull request URLs
    and ignores messages it has handled. It skips pull requests that are merged
    or closed, yours, opened from a fork or approved by you at the current head.
@@ -37,13 +33,12 @@ starts a run while the previous one is still going. Each run has three steps.
    review at once. Queued requests get the first available slots. A failed
    launch stays queued for retry.
 
-`REVIEW_AGENT`, `REVIEW_MODEL` and `REVIEW_EFFORT` choose the agent, which
-default to `claude`, `claude-opus-5-5` and `xhigh`. During fallback, new and
-queued Claude reviews start in Codex with GPT-6.2 Sol at `xhigh`. The next
-successful Claude poll restores the configured reviewer. If fallback fails,
-the script keeps its cursor and retries queued Claude and Codex
-reviews on a later run. Review tabs use the terminal surface so the dispatcher
-can track them.
+`REVIEW_AGENT`, `REVIEW_MODEL` and `REVIEW_EFFORT` choose the agent and default
+to `codex`, `gpt-6.2-sol` and `xhigh`. When Claude handles the poll, new and
+queued reviews configured for Codex start in Claude Opus 5.5 at `xhigh`.
+The next successful Codex poll restores the configured reviewer. If both
+polls fail, queued Codex and Claude reviews wait for a later run. Review tabs
+use the terminal surface so the dispatcher can track them.
 
 Review sessions never approve. When a pull request is ready, the agent sends a
 push notification if it can and waits; open its tab in Orca and ask it to
@@ -52,15 +47,21 @@ approve.
 ## Requirements
 
 - Linux with a systemd user manager.
-- Orca running, with `REVIEW_CWD` inside one of its workspaces.
-- For the primary poll, `claude` on the service's `PATH` and Claude Code signed
-  in to claude.ai with the Slack connector connected.
-- For fallback, `codex` on the service's `PATH` and Codex CLI signed in to a
-  ChatGPT account with Slack connected to the same workspace and access to
-  GPT-6.1 Terra and GPT-6.2 Sol.
+- Orca's local scheduler and an Orca workspace containing `REVIEW_CWD`.
+- For the primary poll, `codex` on the service's `PATH` and a ChatGPT account
+  with Slack connected to the same workspace and access to GPT-6.1 Terra and
+  GPT-6.2 Sol.
+- For fallback, `claude` on the service's `PATH` and Claude Code signed in to
+  claude.ai with the Slack connector connected.
 - `gh` signed in with access to the organization.
 
 ## Set up
+
+If upgrading from the systemd timer, disable it before installing the snapshot:
+
+```bash
+systemctl --user disable --now pr-review-poll.timer
+```
 
 Install the snapshot from this checkout:
 
@@ -77,15 +78,13 @@ GITHUB_ORG=ExampleOrg
 GITHUB_LOGIN=your-github-login
 REVIEW_CWD=/absolute/path/to/your/workspace
 ORCA_CLI_COMMAND=/absolute/path/to/orca-cli
-REVIEW_AGENT=claude
-REVIEW_MODEL=claude-opus-5-5
-REVIEW_EFFORT=xhigh
 ```
 
 Set `ORCA_CLI_COMMAND` to the value of `$ORCA_CLI_COMMAND` in an Orca terminal.
 Outside Orca's terminals, `orca` on Linux usually starts the GNOME screen
-reader, and an older `orca-ide` may not have the agent commands. The last three
-lines are optional.
+reader, and an older `orca-ide` may not have the agent commands. If upgrading
+and your environment file explicitly selects Claude for reviews, remove the
+three `REVIEW_*` overrides to adopt the new defaults.
 
 Replay the last day without starting sessions. It uses separate state and
 prints what it would do:
@@ -100,7 +99,7 @@ systemd-run --user --wait --pipe --collect \
   run --since "$(date -d '1 day ago' +%s)"
 ```
 
-Link the service, then enable the timer:
+Link the service:
 
 ```bash
 systemctl --user link \
@@ -108,9 +107,25 @@ systemctl --user link \
 ```
 
 ```bash
-systemctl --user enable --now \
-  ~/.agents/agent-rules/automations/pr-review-poll/systemd/pr-review-poll.timer
+systemctl --user daemon-reload
 ```
+
+Create the schedule in an Orca terminal in a local Git workspace. The poll
+service uses `REVIEW_CWD` to find the workspace for review tabs.
+
+```bash
+"$ORCA_CLI_COMMAND" automations create \
+  --name "Slack PR review poll" --trigger '* * * * *' \
+  --workspace active --provider codex --reuse-session \
+  --precheck 'systemctl --user start --no-block pr-review-poll.service &&
+    exit 1' \
+  --prompt 'Run systemctl --user start pr-review-poll.service once.'
+```
+
+The scheduled precheck starts the service and exits with status 1 to suppress
+the extra agent turn. Orca records the run as skipped by the precheck. The
+service journal records the poll outcome. Orca's Run now action bypasses the
+precheck and uses the saved Codex prompt to start the same service.
 
 Follow the runs:
 
@@ -119,16 +134,13 @@ journalctl --user -u pr-review-poll.service -f
 ```
 
 Each start, wake, skip and retirement is also appended to
-`~/.local/state/pr-review-poll/events.log`. Stop polling with:
-
-```bash
-systemctl --user disable --now pr-review-poll.timer
-```
+`~/.local/state/pr-review-poll/events.log`. Disable **Slack PR review poll** in
+Orca to stop scheduling new polls.
 
 ## Limits
 
-- It runs only while you are logged in. After a gap, the next poll searches
-  from the last successful poll, so requests are delayed, not lost.
+- It runs while Orca's local scheduler and the user service manager are
+  available. After a gap, the next poll searches from the last successful poll.
 - If no poll succeeds for 15 minutes, for example because the Slack connector
   needs reauthorizing in claude.ai, it sends a desktop notification, repeated
   at most hourly.

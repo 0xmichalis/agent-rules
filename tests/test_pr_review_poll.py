@@ -222,7 +222,7 @@ class DispatcherTests(unittest.TestCase):
         result = self.submit(f"{LINK1}?cid=C01ABC", f"http://github.com/{ORG}/service/pull/1", PR3)
         self.assertEqual(result, "started tab-1:leaf for service#1, infra#3")
         [(_, orca_cli, agent, model, effort, prompt, cwd)] = self.host.of("launch")
-        self.assertEqual((orca_cli, agent, model, effort, cwd), (ORCA, "claude", "claude-opus-5-5", "xhigh", "/work"))
+        self.assertEqual((orca_cli, agent, model, effort, cwd), (ORCA, "codex", "gpt-6.2-sol", "xhigh", "/work"))
         self.assertTrue(prompt.startswith(f"Review {PR1}, {PR3}. The request came from Slack: {LINK1} . "))
         self.assertIn("Never submit APPROVE", prompt)
         self.assertNotIn("\n", prompt)
@@ -231,7 +231,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(session["worktree"], WORKSPACE)
         self.assertEqual(session["prs"][PR1], {"head": HEAD, "since": poll.iso(self.time[0])})
         started = [event for event in self.events() if event["event"] == "started"][0]
-        self.assertEqual((started["agent"], started["model"], started["effort"]), ("claude", "claude-opus-5-5", "xhigh"))
+        self.assertEqual((started["agent"], started["model"], started["effort"]), ("codex", "gpt-6.2-sol", "xhigh"))
 
     def test_agent_model_and_effort_come_from_configuration(self):
         self.dispatcher = self.make(
@@ -308,11 +308,11 @@ class DispatcherTests(unittest.TestCase):
         self.host.agents = lambda orca_cli, worktrees: (_ for _ in ()).throw(RuntimeError("orca terminal list failed"))
         self.dispatcher._agents = None
         self.assertEqual(self.dispatcher.run(), 0)
-        self.assertEqual(self.host.calls[-1][0], "poll")
+        self.assertEqual(self.host.calls[-1][0], "poll_codex")
 
     def test_poll_requests_are_submitted_and_failures_are_logged_without_a_traceback(self):
         self.host.prs[PR1] = None
-        self.host.poll_output = {"requests": [
+        self.host.codex_output = {"requests": [
             {"permalink": LINK1, "author": "U0TEAMMATE", "prs": [PR1]},
             {"permalink": "https://evil.example/x?token=sentinel-secret", "author": "U0X", "prs": [PR2]},
             {"permalink": LINK2, "author": "U0X", "prs": PR2},
@@ -333,6 +333,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertNotIn("sentinel-secret", (self.state_dir / "events.log").read_text())
 
     def test_poll_returns_slack_values_as_data_and_cannot_run_commands(self):
+        self.host.installed_clis.remove("codex")
         self.host.poll_output = {"requests": [
             {"permalink": LINK1, "author": "U0TEAMMATE", "prs": [f"{PR1}/';printf${{IFS}}INJECTED;#"]},
         ]}
@@ -351,7 +352,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(self.state()["cursor"], cursor)
         self.assertEqual(
             [e["reason"] for e in self.events() if e["event"] == "poll_failed"],
-            ["the poll returned no list of requests"] * 3,
+            ["codex executable not found on PATH. the poll returned no list of requests"] * 3,
         )
 
     def test_busy_agents_cap_new_reviews_and_queue_drains_when_one_finishes(self):
@@ -469,35 +470,33 @@ class DispatcherTests(unittest.TestCase):
         self.assertTrue(self.submit(LINK2, PR1).startswith("started"))
 
     def test_poll_advances_the_cursor_only_after_success(self):
-        self.dispatcher.run()
-        [(_, prompt, allowed, cwd, env)] = self.host.of("poll")
-        arguments = json.dumps({
-            "query": f"<@{ME}> -from:<@{ME}>", "after": str(int(self.time[0]) - 1800), "sort": "timestamp",
-            "sort_dir": "asc", "include_context": False, "limit": 20,
-        })
-        self.assertIn(f"   {arguments}\n", prompt)
+        self.assertEqual(self.dispatcher.run(), 0)
+        [(_, prompt, arguments, user, cwd)] = self.host.of("poll_codex")
+        self.assertEqual(arguments, poll.search_arguments(ME, self.time[0] - 1800))
         self.assertIn("not in this list of messages already handled: none\n", prompt)
-        self.assertEqual(allowed, (poll.SLACK_SEARCH_TOOL,))
+        self.assertEqual(user, ME)
         self.assertEqual(cwd, str(self.state_dir))
-        self.assertEqual(env["MCP_CONNECTION_NONBLOCKING"], "false")
+        self.assertEqual(self.host.of("poll"), [])
         cursor = self.state()["cursor"]
         self.assertEqual(cursor, self.time[0])
         polled = self.events()[-1]
         self.assertEqual(
-            {key: polled[key] for key in ("event", "agent", "searched", "cost_usd", "rate_limited")},
-            {"event": "polled", "agent": "claude", "searched": True, "cost_usd": 0.01, "rate_limited": False},
+            {key: polled[key] for key in ("event", "agent", "model", "searched")},
+            {"event": "polled", "agent": "codex", "model": poll.CODEX_POLL_MODEL, "searched": True},
         )
         self.time[0] += 60
+        self.host.codex_error = poll.PollError("Codex is rate-limited")
         self.host.poll_returncode = 1
         self.assertEqual(self.dispatcher.run(), 1)
         self.assertEqual(self.state()["cursor"], cursor)
-        self.host.poll_returncode = 0
-        self.dispatcher.run(since=1_793_900_000)
-        self.assertIn('"after": "1793900000"', self.host.of("poll")[-1][1])
+        self.host.codex_error = None
+        self.assertEqual(self.dispatcher.run(since=1_793_900_000), 0)
+        self.assertEqual(self.host.of("poll_codex")[-1][2]["after"], "1793900000")
         self.assertEqual(self.state()["cursor"], cursor)
 
     def test_failing_first_polls_keep_their_start_and_alert(self):
         first = self.time[0]
+        self.host.installed_clis.remove("codex")
         self.host.poll_returncode = 1
         self.assertEqual(self.dispatcher.run(since=first - 3600), 1)
         self.assertIsNone(self.state()["cursor"])
@@ -508,36 +507,38 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(self.state()["cursor"], first)
         [(title, body)] = self.host.notifications
         self.assertEqual(title, "PR review poll is failing")
-        self.assertIn("No successful Slack poll for 15 minutes: claude poll failed (exit code 1).", body)
+        self.assertIn("No successful Slack poll for 15 minutes: codex executable not found on PATH.", body)
+        self.assertIn("claude poll failed (exit code 1).", body)
         self.assertEqual(self.host.of("poll_codex"), [])
         self.host.poll_returncode = 0
         self.assertEqual(self.dispatcher.run(), 0)
         self.assertEqual(self.state()["cursor"], self.time[0])
 
-    def test_claude_quota_routes_new_and_queued_reviews_to_codex_until_recovery(self):
+    def test_codex_quota_routes_new_and_queued_reviews_to_claude_until_recovery(self):
         self.host.fail_launch = "orca unavailable"
         self.submit(LINK1, PR1)
         self.host.fail_launch = None
-        self.host.claude_limited = True
-        self.host.codex_output = {"requests": [{"permalink": LINK2, "author": "U0TEAMMATE", "prs": [PR2]}]}
+        self.host.codex_error = poll.PollError("Codex is rate-limited")
+        self.host.poll_output = {"requests": [{"permalink": LINK2, "author": "U0TEAMMATE", "prs": [PR2]}]}
 
         self.assertEqual(self.dispatcher.run(), 0)
         self.assertEqual(self.state()["queue"], [])
         self.assertEqual(self.state()["cursor"], self.time[0])
-        self.assertEqual([call[2:5] for call in self.host.of("launch")], [poll.CODEX_REVIEW] * 2)
+        self.assertEqual([call[2:5] for call in self.host.of("launch")], [poll.CLAUDE_REVIEW] * 2)
         self.assertIn(PR1, self.host.of("launch")[0][5])
         self.assertIn(PR2, self.host.of("launch")[1][5])
-        [(_, _, arguments, user, _)] = self.host.of("poll_codex")
-        self.assertEqual(arguments, poll.search_arguments(ME, self.time[0] - poll.SEARCH_OVERLAP_SECONDS))
-        self.assertEqual(user, ME)
+        self.assertEqual([call[0] for call in self.host.calls if call[0] in ("poll_codex", "poll")],
+                         ["poll_codex", "poll"])
+        [fallback] = [event for event in self.events() if event["event"] == "poll_fallback"]
+        self.assertEqual((fallback["agent"], fallback["reason"]), ("claude", "Codex is rate-limited"))
 
-        self.host.claude_limited = False
-        self.host.poll_output = {"requests": [{"permalink": LINK3, "author": "U0TEAMMATE", "prs": [PR3]}]}
+        self.host.codex_error = None
+        self.host.codex_output = {"requests": [{"permalink": LINK3, "author": "U0TEAMMATE", "prs": [PR3]}]}
         self.assertEqual(self.dispatcher.run(), 0)
         self.assertEqual(self.host.of("launch")[-1][2:5], tuple(poll.REVIEW_DEFAULTS.values()))
-        self.assertEqual(len(self.host.of("poll_codex")), 1)
+        self.assertEqual(len(self.host.of("poll")), 1)
 
-    def test_unavailable_codex_keeps_the_cursor_and_queue_for_retry(self):
+    def test_both_providers_unavailable_keeps_the_cursor_and_queue_for_retry(self):
         self.dispatcher.run()
         cursor = self.state()["cursor"]
         self.host.fail_launch = "orca unavailable"
@@ -552,45 +553,46 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(self.host.of("launch"), [])
         self.assertEqual(self.state()["cursor"], cursor)
         self.assertEqual(self.state()["queue"], queue)
-        self.assertEqual(self.events()[-1]["reason"], "Claude is rate-limited. Codex is rate-limited")
+        self.assertEqual(self.events()[-1]["reason"], "Codex is rate-limited. Claude is rate-limited")
 
         self.host.codex_error = None
         self.assertEqual(self.dispatcher.run(), 0)
         self.assertEqual(self.state()["queue"], [])
-        self.assertEqual(self.host.of("launch")[0][2:5], poll.CODEX_REVIEW)
+        self.assertEqual(self.host.of("launch")[0][2:5], tuple(poll.REVIEW_DEFAULTS.values()))
 
-    def test_missing_claude_uses_codex_without_starting_claude(self):
-        self.host.installed_clis.remove("claude")
-        self.host.codex_output = {"requests": [{"permalink": LINK1, "author": "U0TEAMMATE", "prs": [PR1]}]}
+    def test_missing_codex_uses_claude_without_starting_codex(self):
+        self.host.installed_clis.remove("codex")
+        self.host.poll_output = {"requests": [{"permalink": LINK1, "author": "U0TEAMMATE", "prs": [PR1]}]}
 
         self.assertEqual(self.dispatcher.run(), 0)
-        self.assertEqual(self.host.of("poll"), [])
-        self.assertEqual(len(self.host.of("poll_codex")), 1)
-        self.assertEqual(self.host.of("launch")[0][2:5], poll.CODEX_REVIEW)
+        self.assertEqual(self.host.of("poll_codex"), [])
+        self.assertEqual(len(self.host.of("poll")), 1)
+        self.assertEqual(self.host.of("launch")[0][2:5], poll.CLAUDE_REVIEW)
         [fallback] = [event for event in self.events() if event["event"] == "poll_fallback"]
-        self.assertEqual(fallback["reason"], "claude executable not found on PATH")
+        self.assertEqual(fallback["reason"], "codex executable not found on PATH")
 
-    def test_missing_codex_only_blocks_fallback_and_preserves_cursor(self):
-        self.host.installed_clis.remove("codex")
+    def test_missing_claude_only_blocks_fallback_and_preserves_cursor(self):
+        self.host.installed_clis.remove("claude")
         self.assertEqual(self.dispatcher.run(), 0)
         cursor = self.state()["cursor"]
         self.time[0] += 60
-        self.host.claude_limited = True
+        self.host.codex_error = poll.subprocess.TimeoutExpired(["codex"], poll.CODEX_POLL_TIMEOUT_SECONDS)
 
         self.assertEqual(self.dispatcher.run(), 1)
-        self.assertEqual(self.host.of("poll_codex"), [])
+        self.assertEqual(self.host.of("poll"), [])
         self.assertEqual(self.state()["cursor"], cursor)
-        self.assertEqual(self.events()[-1]["reason"], "Claude is rate-limited. codex executable not found on PATH")
+        self.assertEqual(self.events()[-1]["reason"], "Codex poll timed out. claude executable not found on PATH")
 
         self.host.installed_clis.clear()
         previous_calls = self.host.of("poll")
         self.assertEqual(self.dispatcher.run(), 1)
         self.assertEqual(self.host.of("poll"), previous_calls)
         self.assertEqual(
-            self.events()[-1]["reason"], "claude executable not found on PATH. codex executable not found on PATH",
+            self.events()[-1]["reason"], "codex executable not found on PATH. claude executable not found on PATH",
         )
 
     def test_poll_counts_only_the_search_it_asked_for(self):
+        self.host.installed_clis.remove("codex")
         self.dispatcher.run()
         cursor = self.state()["cursor"]
         self.time[0] += 60
@@ -609,7 +611,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(self.host.of("launch"), [])
         self.assertEqual(
             [e["reason"] for e in self.events() if e["event"] == "poll_failed"],
-            ["the Slack search did not run with the given arguments"] * 5,
+            ["codex executable not found on PATH. the Slack search did not run with the given arguments"] * 5,
         )
         self.host.searches = lambda asked: [escaped(asked), asked, {**asked, "cursor": "page-2"}]
         self.assertEqual(self.dispatcher.run(), 0)
@@ -622,14 +624,17 @@ class DispatcherTests(unittest.TestCase):
         self.submit(LINK2, PR2)
         self.dispatcher.run(since=1_793_966_400)
         self.assertIn(
-            "not in this list of messages already handled: C01ABC 1793966400.000001\n", self.host.of("poll")[-1][1]
+            "not in this list of messages already handled: C01ABC 1793966400.000001\n",
+            self.host.of("poll_codex")[-1][1],
         )
         self.dispatcher.run(since=1_793_966_000)
         self.assertIn(
-            "already handled: C01ABC 1793966317.396909, C01ABC 1793966400.000001\n", self.host.of("poll")[-1][1]
+            "already handled: C01ABC 1793966317.396909, C01ABC 1793966400.000001\n",
+            self.host.of("poll_codex")[-1][1],
         )
 
     def test_poll_without_a_slack_search_fails_and_long_outages_alert_hourly(self):
+        self.host.installed_clis.remove("codex")
         self.dispatcher.run()
         cursor = self.state()["cursor"]
         self.host.searches = lambda asked: []
@@ -640,7 +645,8 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(len(self.host.notifications), 1)
         title, body = self.host.notifications[0]
         self.assertEqual(title, "PR review poll is failing")
-        self.assertIn("No successful Slack poll for 15 minutes: the Slack search did not run with the given", body)
+        self.assertIn("No successful Slack poll for 15 minutes: codex executable not found on PATH.", body)
+        self.assertIn("the Slack search did not run with the given arguments", body)
         self.host.poll_timeout = True
         self.time[0] = cursor + 15 * 60 + poll.ALERT_REPEAT_SECONDS - 1
         self.assertEqual(self.dispatcher.run(), 1)
@@ -662,7 +668,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(self.submit(LINK3, PR2), "started dry-run-2 for service#2")
         self.host.prs[PR1]["state"] = "MERGED"
         self.housekeeping(advance=poll.PR_CHECK_INTERVAL_SECONDS)
-        self.host.poll_output = {"requests": [{"permalink": LINK4, "author": "U0TEAMMATE", "prs": [PR4]}]}
+        self.host.codex_output = {"requests": [{"permalink": LINK4, "author": "U0TEAMMATE", "prs": [PR4]}]}
         self.dispatcher.run()
         outward = {"launch", "rename", "send", "close", "agents"}
         self.assertEqual([call[0] for call in self.host.calls if call[0] in outward], [])
@@ -679,7 +685,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertFalse(config["DRY_RUN"])
         self.assertEqual(
             {key: config[key] for key in ("REVIEW_AGENT", "REVIEW_MODEL", "REVIEW_EFFORT", "ORCA_CLI_COMMAND")},
-            {"REVIEW_AGENT": "claude", "REVIEW_MODEL": "claude-opus-5-5", "REVIEW_EFFORT": "xhigh",
+            {"REVIEW_AGENT": "codex", "REVIEW_MODEL": "gpt-6.2-sol", "REVIEW_EFFORT": "xhigh",
              "ORCA_CLI_COMMAND": "orca-ide"},
         )
         for bad in ({"GITHUB_ORG": " "}, {"SLACK_USER_ID": "me"}, {"REVIEW_EFFORT": "high --dangerous"}):
@@ -799,7 +805,7 @@ class HostTests(unittest.TestCase):
             with self.assertRaisesRegex(poll.PollError, "^Codex is rate-limited$"):
                 host.poll_codex("filter", arguments, ME, state)
             run.return_value = result(1)
-            with self.assertRaisesRegex(poll.PollError, r"^Codex fallback poll failed \(exit code 1\)$"):
+            with self.assertRaisesRegex(poll.PollError, r"^Codex poll failed \(exit code 1\)$"):
                 host.poll_codex("filter", arguments, ME, state)
             run.return_value = result(0, message)
             with self.assertRaises(poll.PollError):
