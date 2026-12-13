@@ -127,6 +127,12 @@ the extra agent turn. Orca records the run as skipped by the precheck. The
 service journal records the poll outcome. Orca's Run now action bypasses the
 precheck and uses the saved Codex prompt to start the same service.
 
+If Codex is unavailable, start a poll manually so the service can use Claude:
+
+```bash
+systemctl --user start pr-review-poll.service
+```
+
 Follow the runs:
 
 ```bash
