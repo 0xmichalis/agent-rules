@@ -119,7 +119,7 @@ private-context preservation and rollback after failure.
 
 ## License
 
-Dual-licensed.
+Different files use different licenses.
 
 ### GPL v3.0
 
@@ -127,9 +127,11 @@ Dual-licensed.
 [Canonical's Rust Best Practices](https://canonical.github.io/rust-best-practices/)
 and is licensed under the GNU General Public License v3.0.
 
-### MIT
+### MITNC-1.0
 
-Everything else is licensed under the MIT License.
+Original project material previously licensed under MIT is available under
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE-MITNC). Third-party material keeps its
+original license.
 
 ## Contributing
 
