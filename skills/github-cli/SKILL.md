@@ -52,7 +52,8 @@ After pushing or posting, wait for the next comment, review, push, merge or
 close instead of polling:
 
 ```bash
-gh event listen --timeout 90m --resource https://github.com/<owner>/<repo>/pull/<pr> \
+gh event listen --timeout 90m \
+  --resource https://github.com/<owner>/<repo>/pull/<pr> \
   --event com.github.pull_request.comment.created.v1,com.github.pull_request.review.submitted.v1,com.github.pull_request.head.changed.v1,com.github.pull_request.state.changed.v1
 ```
 
@@ -62,6 +63,9 @@ gh event listen --timeout 90m --resource https://github.com/<owner>/<repo>/pull/
   again. Stop when the PR merges or closes.
 * Exit status 8 is the timeout. Read the PR, then restart if you are reviewing
   it; on your own PR, report its state and stop.
+* CI results do not trigger it. Read `gh pr checks <pr>` too, or add
+  `com.github.pull_request.check_suite.status.changed.v1`, which fires once per
+  check suite.
 * In Claude Code, run it with `run_in_background`; its exit wakes the session.
   Codex does not wake after its turn ends, so wait on the running command
   within the turn.
