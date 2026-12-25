@@ -63,6 +63,7 @@ gh event listen --timeout 90m \
   again. Stop when the PR merges or closes.
 * Exit status 8 is the timeout. Read the PR, then restart if you are reviewing
   it; on your own PR, report its state and stop.
+* Inline comments and thread replies arrive as `review.submitted`.
 * CI results do not trigger it. Read `gh pr checks <pr>` too, or add
   `com.github.pull_request.check_suite.status.changed.v1`, which fires once per
   check suite.
