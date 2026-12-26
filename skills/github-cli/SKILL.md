@@ -1,6 +1,6 @@
 ---
 name: github-cli
-description: Driving GitHub through the gh CLI — reading issues with comments, fetching PR reviews and inline review comments, replying inline via in_reply_to, and the REST workaround for gh pr edit's missing OAuth scope. Load when reading or responding to GitHub issues and pull requests.
+description: Driving GitHub through the gh CLI — reading issues with comments, fetching PR reviews and inline review comments, replying inline via in_reply_to, waiting for PR feedback with gh event listen, and the REST workaround for gh pr edit's missing OAuth scope. Load when reading, responding to or waiting on GitHub issues and pull requests.
 ---
 
 # GitHub Guidelines
@@ -45,6 +45,33 @@ Pipe through `jq` to keep the output small:
 gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews | jq '.[].id, .[].user.login'
 gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments | jq '.[].id, .[].body'
 ```
+
+## Waiting for PR feedback
+
+After pushing or posting, wait for the next comment, review, push, merge or
+close instead of polling:
+
+```bash
+gh event listen --timeout 90m \
+  --resource https://github.com/<owner>/<repo>/pull/<pr> \
+  --event com.github.pull_request.comment.created.v1,com.github.pull_request.review.submitted.v1,com.github.pull_request.head.changed.v1,com.github.pull_request.state.changed.v1
+```
+
+* Start it after your own pushes and replies, which also trigger it. Once it
+  prints `Listening for events.`, read the PR: earlier activity is not replayed.
+* It exits on the first event. Read the PR, handle what is new, then start it
+  again. Stop when the PR merges or closes.
+* Exit status 8 is the timeout. Read the PR, then restart if you are reviewing
+  it; on your own PR, report its state and stop.
+* Inline comments and thread replies arrive as `review.submitted`.
+* CI results do not trigger it. Read `gh pr checks <pr>` too, or add
+  `com.github.pull_request.check_suite.status.changed.v1`, which fires once per
+  check suite.
+* In Claude Code, run it with `run_in_background`; its exit wakes the session.
+  Codex does not wake after its turn ends, so wait on the running command
+  within the turn.
+* `gh event` is a github.com preview for enabled accounts. If it is missing or
+  refused, read the PR before handoff instead.
 
 ## Writing
 
