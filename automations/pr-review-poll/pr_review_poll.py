@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start Orca agent review sessions for pull requests you are asked to review in Slack.
 
-An Orca automation starts the poll service every minute. `run` wakes or retires
+An Orca precheck runs the poll every minute. `run` wakes or retires
 the review sessions it started, searches Slack with a restricted headless model,
 and starts queued and newly requested reviews. `submit` applies input validation,
 deduplication, GitHub checks, the concurrency cap and the review prompt.
@@ -525,6 +525,7 @@ class Dispatcher:
         self.clock = clock
         self.state_dir = Path(config["STATE_DIR"])
         self.state_path = self.state_dir / "state.json"
+        self.log_path = self.state_dir / "events.log"
         self.dry_run = config["DRY_RUN"]
         self.orca_cli = config["ORCA_CLI_COMMAND"]
         self.configured_reviewer = (config["REVIEW_AGENT"], config["REVIEW_MODEL"])
@@ -561,7 +562,7 @@ class Dispatcher:
         line = json.dumps(record, sort_keys=True)
         print(line, file=sys.stderr)
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        with open(self.state_dir / "events.log", "a") as events:
+        with self.log_path.open("a") as events:
             events.write(line + "\n")
 
     # Sessions
@@ -863,7 +864,7 @@ class Dispatcher:
         self.host.notify(
             "PR review sessions are not starting",
             f"{len(stuck)} review request(s) waiting for over 15 minutes: {reason} "
-            "See journalctl --user -u pr-review-poll.service",
+            f"See {self.log_path}",
         )
         self.log("alerted", stuck=len(stuck))
 
@@ -1013,7 +1014,7 @@ class Dispatcher:
         self.host.notify(
             "PR review poll is failing",
             f"No successful Slack poll for {minutes} minutes: {reason}. "
-            "See journalctl --user -u pr-review-poll.service",
+            f"See {self.log_path}",
         )
         self.log("alerted", minutes=minutes)
         return 1

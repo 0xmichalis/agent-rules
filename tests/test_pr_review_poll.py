@@ -1,9 +1,12 @@
+import fcntl
 import importlib.util
 from contextlib import nullcontext, redirect_stderr
 import io
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -152,6 +155,46 @@ class FakeHost(poll.Host):
 
     def idle(self, pane):
         self.panes[pane]["state"] = "done"
+
+
+@unittest.skipUnless(sys.platform == "linux", "The launcher uses Linux flock and GNU timeout")
+class LauncherTests(unittest.TestCase):
+    def test_launcher_loads_config_forwards_status_and_skips_overlapping_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "user home"
+            config = home / ".config/pr-review-poll/env"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                'SLACK_USER_ID=U0123\nPR_REVIEW_POLL_DRY_RUN=0\nPR_REVIEW_POLL_STATE_DIR="$HOME/poll state"\n'
+            )
+            script = home / ".agents/agent-rules/automations/pr-review-poll/pr_review_poll.py"
+            script.parent.mkdir(parents=True)
+            script.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$SLACK_USER_ID" "$PR_REVIEW_POLL_DRY_RUN" '
+                '"$PR_REVIEW_POLL_STATE_DIR" "$@"\nexit 23\n'
+            )
+            script.chmod(0o700)
+
+            def launch(*args):
+                return subprocess.run(
+                    [Path(poll.__file__).with_name("run"), *args],
+                    env={"HOME": str(home)}, capture_output=True, text=True, timeout=5,
+                )
+
+            result = launch()
+            self.assertEqual(result.returncode, 23, result.stderr)
+            state = home / "poll state"
+            self.assertEqual(result.stdout.splitlines(), ["U0123", "0", str(state), "run"])
+            with (state / "run.lock").open() as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                busy = launch()
+                replay = launch("--dry-run", "--since", "123")
+            self.assertEqual(busy.returncode, 75, busy.stderr)
+            self.assertEqual(busy.stdout, "")
+            self.assertEqual(replay.returncode, 23, replay.stderr)
+            self.assertEqual(
+                replay.stdout.splitlines(), ["U0123", "1", str(state / "dry-run"), "run", "--since", "123"],
+            )
 
 
 class DispatcherTests(unittest.TestCase):
@@ -420,6 +463,7 @@ class DispatcherTests(unittest.TestCase):
         [(title, body)] = self.host.notifications
         self.assertEqual(title, "PR review sessions are not starting")
         self.assertIn("1 review request(s) waiting for over 15 minutes: 3 reviews are still working. See", body)
+        self.assertIn(str(self.state_dir / "events.log"), body)
         self.host.idle("tab-1:leaf")
         self.housekeeping()
         self.assertEqual(self.state()["queue"], [])
@@ -550,6 +594,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(title, "PR review poll is failing")
         self.assertIn("No successful Slack poll for 15 minutes: codex executable not found on PATH.", body)
         self.assertIn("claude poll failed (exit code 1).", body)
+        self.assertIn(str(self.state_dir / "events.log"), body)
         self.assertEqual(self.host.of("poll_codex"), [])
         self.host.poll_returncode = 0
         self.assertEqual(self.dispatcher.run(), 0)
