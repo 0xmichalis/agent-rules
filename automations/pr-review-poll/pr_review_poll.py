@@ -29,8 +29,8 @@ from urllib.parse import parse_qs, urlsplit
 
 CLAUDE_POLL_MODEL = "claude-haiku-5-5"
 CODEX_POLL_MODEL = "gpt-6.1-terra"
-CLAUDE_REVIEW = ("claude", "claude-opus-5-5", "xhigh")
-REVIEW_DEFAULTS = {"REVIEW_AGENT": "codex", "REVIEW_MODEL": "gpt-6.2-sol", "REVIEW_EFFORT": "xhigh"}
+REVIEW_DEFAULTS = {"REVIEW_AGENT": "codex", "REVIEW_MODEL": "default"}
+REVIEW_EFFORT = "max"
 PROMPT_DELIVERED = ("journaled", "handed-to-terminal")
 SLACK_SEARCH_TOOL = "mcp__claude_ai_Slack__slack_search_public_and_private"
 CODEX_SLACK_SEARCH_TOOL = "slack.slack_search_public_and_private"
@@ -41,7 +41,10 @@ SEARCH_OVERLAP_SECONDS = 1800
 PR_CHECK_INTERVAL_SECONDS = 180
 SEEN_RETENTION_SECONDS = 14 * 24 * 3600
 POLL_TIMEOUT_SECONDS = 300
-CODEX_SEARCH_TIMEOUT_SECONDS = 60
+CODEX_RPC_TIMEOUT_SECONDS = 60
+# Match Orca's bounds for the Codex model catalog.
+MODEL_PAGE_LIMIT = 100
+MAX_MODEL_PAGES = 20
 CODEX_POLL_TIMEOUT_SECONDS = 150
 STALE_ALERT_SECONDS = 15 * 60
 ALERT_REPEAT_SECONDS = 3600
@@ -140,8 +143,8 @@ def load_config(environ=os.environ):
         raise SystemExit("SLACK_USER_ID must be a Slack user ID such as U0123ABCD")
     for key, default in REVIEW_DEFAULTS.items():
         config[key] = environ.get(key, "").strip() or default
-        if not re.fullmatch(r"[A-Za-z0-9._:/-]+", config[key]):
-            raise SystemExit(f"{key} must be a plain identifier, not {config[key]!r}")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", config[key]):
+            raise SystemExit(f"{key} must be a plain identifier")
     # Orca exports the CLI matching the running app as ORCA_CLI_COMMAND in its own
     # terminals. Outside them, a bare `orca` on Linux is the GNOME screen reader.
     config["ORCA_CLI_COMMAND"] = environ.get("ORCA_CLI_COMMAND", "").strip() or "orca-ide"
@@ -359,7 +362,7 @@ class Host:
                 timed_out.set()
                 process.kill()
 
-            timer = threading.Timer(CODEX_SEARCH_TIMEOUT_SECONDS, expire)
+            timer = threading.Timer(CODEX_RPC_TIMEOUT_SECONDS, expire)
             timer.start()
             request_id = 0
 
@@ -386,7 +389,7 @@ class Host:
                 yield request
             except (OSError, ValueError, PollError):
                 if timed_out.is_set():
-                    raise PollError("Codex account or Slack search timed out") from None
+                    raise PollError("Codex app server timed out") from None
                 raise
             finally:
                 timer.cancel()
@@ -396,6 +399,46 @@ class Host:
                     process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     process.kill()
+
+    def codex_review_model(self, cwd):
+        # Orca requires a model for --effort and overlays the local model setting
+        # on its catalog. Ask Codex directly for the subscription default.
+        default = None
+        cursors = set()
+        params = {"limit": MODEL_PAGE_LIMIT}
+        with self.codex_rpc(cwd) as rpc:
+            for _ in range(MAX_MODEL_PAGES):
+                page = rpc("model/list", params)
+                rows = page.get("data")
+                if not isinstance(rows, list) or len(rows) > MODEL_PAGE_LIMIT:
+                    raise PollError("Invalid Codex model list")
+                for row in rows:
+                    if not isinstance(row, dict):
+                        raise PollError("Invalid Codex model entry")
+                    if row.get("isDefault") is True:
+                        if default is not None:
+                            raise PollError("Multiple Codex subscription defaults")
+                        default = row
+                cursor = page.get("nextCursor")
+                if cursor is None:
+                    break
+                if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                    raise PollError("Invalid or repeated Codex model cursor")
+                cursors.add(cursor)
+                params = {**params, "cursor": cursor}
+            else:
+                raise PollError("Codex model list exceeded the page limit")
+        if default is None:
+            raise PollError("No Codex subscription default")
+        model = default.get("model")
+        if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
+            raise PollError("Invalid Codex subscription model")
+        efforts = default.get("supportedReasoningEfforts")
+        if not isinstance(efforts, list) or not any(
+            isinstance(option, dict) and option.get("reasoningEffort") == REVIEW_EFFORT for option in efforts
+        ):
+            raise PollError("Codex subscription default does not advertise max effort")
+        return model
 
     def codex_slack_results(self, arguments, user, cwd):
         mention = f"<@{user}>"
@@ -484,7 +527,7 @@ class Dispatcher:
         self.state_path = self.state_dir / "state.json"
         self.dry_run = config["DRY_RUN"]
         self.orca_cli = config["ORCA_CLI_COMMAND"]
-        self.configured_reviewer = tuple(config[key] for key in REVIEW_DEFAULTS)
+        self.configured_reviewer = (config["REVIEW_AGENT"], config["REVIEW_MODEL"])
         self.reviewer = self.configured_reviewer
         self._agents = None
 
@@ -551,7 +594,14 @@ class Dispatcher:
         return None
 
     def start_review(self, state, prs, permalink):
-        agent, model, effort = self.reviewer
+        if self.reviewer is None:
+            raise PollError("Review model unavailable this run")
+        agent, model = self.reviewer
+        if agent == "codex" and model == "default":
+            # Share one lookup per run, even if the app server times out.
+            self.reviewer = None
+            model = self.host.codex_review_model(cwd=self.config["REVIEW_CWD"])
+            self.reviewer = (agent, model)
         first = prs[0]
         name = "review-" + pr_label(first["url"]).replace("#", "-")
         if len(prs) > 1:
@@ -562,7 +612,7 @@ class Dispatcher:
             launched = {"pane": f"dry-run-{len(state['sessions']) + 1}", "worktree": "dry-run", "handle": None}
         else:
             launched = self.host.launch(
-                self.orca_cli, agent, model, effort, prompt, cwd=self.config["REVIEW_CWD"],
+                self.orca_cli, agent, model, REVIEW_EFFORT, prompt, cwd=self.config["REVIEW_CWD"],
             )
             self._agents = None
         state["sessions"][launched["pane"]] = {
@@ -576,7 +626,7 @@ class Dispatcher:
         }
         self.log(
             "started", session=launched["pane"], name=name, prs=urls, permalink=permalink,
-            agent=agent, model=model, effort=effort,
+            agent=agent, model=model, effort=REVIEW_EFFORT,
         )
         if launched["handle"]:
             try:
@@ -888,7 +938,10 @@ class Dispatcher:
                 requests = self.poll_with_claude(filter_prompt, arguments)
             except PollError as claude_error:
                 raise PollError(f"{codex_error}. {claude_error}") from None
-        self.reviewer = CLAUDE_REVIEW if self.configured_reviewer[0] == "codex" else self.configured_reviewer
+        if self.configured_reviewer[0] == "codex":
+            self.reviewer = ("claude", "default")
+        else:
+            self.reviewer = self.configured_reviewer
         return requests
 
     def poll_with_claude(self, filter_prompt, arguments):
