@@ -67,6 +67,7 @@ class FakeHost(poll.Host):
         self.installed_clis = {"claude", "codex"}
         self.codex_output = {"requests": []}
         self.codex_error = None
+        self.subscription_model = "subscription-model"
         self.notifications = []
         self.fail_launch = None
         self.fail_send = False
@@ -83,6 +84,12 @@ class FakeHost(poll.Host):
         if args[0] == "api":
             return self.comments.get(args[1].split("?")[0], [])
         raise AssertionError(args)
+
+    def codex_review_model(self, cwd):
+        self.calls.append(("codex_review_model", cwd))
+        if self.subscription_model is None:
+            raise poll.PollError("No Codex subscription default")
+        return self.subscription_model
 
     def launch(self, orca_cli, agent, model, effort, prompt, cwd):
         if self.fail_launch:
@@ -222,7 +229,8 @@ class DispatcherTests(unittest.TestCase):
         result = self.submit(f"{LINK1}?cid=C01ABC", f"http://github.com/{ORG}/service/pull/1", PR3)
         self.assertEqual(result, "started tab-1:leaf for service#1, infra#3")
         [(_, orca_cli, agent, model, effort, prompt, cwd)] = self.host.of("launch")
-        self.assertEqual((orca_cli, agent, model, effort, cwd), (ORCA, "codex", "gpt-6.2-sol", "xhigh", "/work"))
+        self.assertEqual((orca_cli, agent, model, effort, cwd), (ORCA, "codex", "subscription-model", "max", "/work"))
+        self.assertEqual(self.host.of("codex_review_model"), [("codex_review_model", "/work")])
         self.assertTrue(prompt.startswith(f"Review {PR1}, {PR3}. The request came from Slack: {LINK1} . "))
         self.assertIn("Never submit APPROVE", prompt)
         self.assertNotIn("\n", prompt)
@@ -231,15 +239,47 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(session["worktree"], WORKSPACE)
         self.assertEqual(session["prs"][PR1], {"head": HEAD, "since": poll.iso(self.time[0])})
         started = [event for event in self.events() if event["event"] == "started"][0]
-        self.assertEqual((started["agent"], started["model"], started["effort"]), ("codex", "gpt-6.2-sol", "xhigh"))
+        self.assertEqual(
+            (started["agent"], started["model"], started["effort"]), ("codex", "subscription-model", "max")
+        )
 
-    def test_agent_model_and_effort_come_from_configuration(self):
+    def test_explicit_model_skips_discovery_and_legacy_effort_cannot_lower_max(self):
         self.dispatcher = self.make(
             dry_run=False, REVIEW_AGENT="codex", REVIEW_MODEL="gpt-6-astra", REVIEW_EFFORT="high"
         )
         self.submit(LINK1, PR1)
         [(_, _, agent, model, effort, _, _)] = self.host.of("launch")
-        self.assertEqual((agent, model, effort), ("codex", "gpt-6-astra", "high"))
+        self.assertEqual((agent, model, effort), ("codex", "gpt-6-astra", "max"))
+        self.assertEqual(self.host.of("codex_review_model"), [])
+
+    def test_explicit_claude_uses_the_default_alias_without_codex_discovery(self):
+        self.dispatcher = self.make(dry_run=False, REVIEW_AGENT="claude")
+        self.submit(LINK1, PR1)
+        self.assertEqual(self.host.of("launch")[0][2:5], ("claude", "default", "max"))
+        self.assertEqual(self.host.of("codex_review_model"), [])
+
+    def test_model_lookup_failure_queues_the_batch_and_next_run_uses_the_new_default(self):
+        self.host.subscription_model = None
+        self.host.codex_output = {"requests": [
+            {"permalink": LINK1, "author": "U0TEAMMATE", "prs": [PR1]},
+            {"permalink": LINK2, "author": "U0TEAMMATE", "prs": [PR2]},
+        ]}
+        self.assertEqual(self.dispatcher.run(), 0)
+        self.assertEqual(len(self.host.of("codex_review_model")), 1)
+        self.assertEqual(self.host.of("launch"), [])
+        self.assertEqual([item["prs"] for item in self.state()["queue"]], [[PR1], [PR2]])
+        self.assertEqual(self.state()["queue"][0]["error"], "No Codex subscription default")
+
+        self.host.subscription_model = "first-model"
+        self.assertEqual(self.dispatcher.run(), 0)
+        self.assertEqual(self.state()["queue"], [])
+        self.assertEqual(len(self.host.of("codex_review_model")), 2)
+        self.assertEqual([call[2:5] for call in self.host.of("launch")], [("codex", "first-model", "max")] * 2)
+
+        self.host.subscription_model = "next-model"
+        self.host.codex_output = {"requests": [{"permalink": LINK3, "author": "U0TEAMMATE", "prs": [PR3]}]}
+        self.assertEqual(self.dispatcher.run(), 0)
+        self.assertEqual(self.host.of("launch")[-1][2:5], ("codex", "next-model", "max"))
 
     def test_pull_requests_that_need_no_review_are_skipped(self):
         self.host.prs[PR1]["state"] = "MERGED"
@@ -253,6 +293,7 @@ class DispatcherTests(unittest.TestCase):
             "infra#3: skipped (opened from a fork); infra#4: skipped (already approved at the current head)",
         )
         self.assertEqual(self.host.of("launch"), [])
+        self.assertEqual(self.host.of("codex_review_model"), [])
         self.assertIn("C01ABC:1793966317.396909", self.state()["seen"])
 
     def test_new_commits_since_approval_or_a_comment_at_head_still_need_review(self):
@@ -524,7 +565,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(self.dispatcher.run(), 0)
         self.assertEqual(self.state()["queue"], [])
         self.assertEqual(self.state()["cursor"], self.time[0])
-        self.assertEqual([call[2:5] for call in self.host.of("launch")], [poll.CLAUDE_REVIEW] * 2)
+        self.assertEqual([call[2:5] for call in self.host.of("launch")], [("claude", "default", "max")] * 2)
         self.assertIn(PR1, self.host.of("launch")[0][5])
         self.assertIn(PR2, self.host.of("launch")[1][5])
         self.assertEqual([call[0] for call in self.host.calls if call[0] in ("poll_codex", "poll")],
@@ -535,7 +576,7 @@ class DispatcherTests(unittest.TestCase):
         self.host.codex_error = None
         self.host.codex_output = {"requests": [{"permalink": LINK3, "author": "U0TEAMMATE", "prs": [PR3]}]}
         self.assertEqual(self.dispatcher.run(), 0)
-        self.assertEqual(self.host.of("launch")[-1][2:5], tuple(poll.REVIEW_DEFAULTS.values()))
+        self.assertEqual(self.host.of("launch")[-1][2:5], ("codex", "subscription-model", "max"))
         self.assertEqual(len(self.host.of("poll")), 1)
 
     def test_both_providers_unavailable_keeps_the_cursor_and_queue_for_retry(self):
@@ -558,7 +599,7 @@ class DispatcherTests(unittest.TestCase):
         self.host.codex_error = None
         self.assertEqual(self.dispatcher.run(), 0)
         self.assertEqual(self.state()["queue"], [])
-        self.assertEqual(self.host.of("launch")[0][2:5], tuple(poll.REVIEW_DEFAULTS.values()))
+        self.assertEqual(self.host.of("launch")[0][2:5], ("codex", "subscription-model", "max"))
 
     def test_missing_codex_uses_claude_without_starting_codex(self):
         self.host.installed_clis.remove("codex")
@@ -567,7 +608,8 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(self.dispatcher.run(), 0)
         self.assertEqual(self.host.of("poll_codex"), [])
         self.assertEqual(len(self.host.of("poll")), 1)
-        self.assertEqual(self.host.of("launch")[0][2:5], poll.CLAUDE_REVIEW)
+        self.assertEqual(self.host.of("launch")[0][2:5], ("claude", "default", "max"))
+        self.assertEqual(self.host.of("codex_review_model"), [])
         [fallback] = [event for event in self.events() if event["event"] == "poll_fallback"]
         self.assertEqual(fallback["reason"], "codex executable not found on PATH")
 
@@ -684,11 +726,12 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(config["STATE_DIR"], Path.home() / ".local/state/pr-review-poll")
         self.assertFalse(config["DRY_RUN"])
         self.assertEqual(
-            {key: config[key] for key in ("REVIEW_AGENT", "REVIEW_MODEL", "REVIEW_EFFORT", "ORCA_CLI_COMMAND")},
-            {"REVIEW_AGENT": "codex", "REVIEW_MODEL": "gpt-6.2-sol", "REVIEW_EFFORT": "xhigh",
-             "ORCA_CLI_COMMAND": "orca-ide"},
+            {key: config[key] for key in ("REVIEW_AGENT", "REVIEW_MODEL", "ORCA_CLI_COMMAND")},
+            {"REVIEW_AGENT": "codex", "REVIEW_MODEL": "default", "ORCA_CLI_COMMAND": "orca-ide"},
         )
-        for bad in ({"GITHUB_ORG": " "}, {"SLACK_USER_ID": "me"}, {"REVIEW_EFFORT": "high --dangerous"}):
+        for bad in (
+            {"GITHUB_ORG": " "}, {"SLACK_USER_ID": "me"}, {"REVIEW_MODEL": "bad model"}, {"REVIEW_AGENT": "--x"},
+        ):
             with self.assertRaises(SystemExit, msg=bad):
                 poll.load_config({**ENVIRON, **bad})
 
@@ -729,6 +772,56 @@ class HostTests(unittest.TestCase):
             run.call_args.kwargs,
             {"cwd": "/state", "input_text": "prompt", "timeout": poll.POLL_TIMEOUT_SECONDS, "env": {"A": "1"}},
         )
+
+    def test_codex_review_uses_the_subscription_default_across_model_pages(self):
+        host = poll.Host()
+        # The provider's launch name can differ from its catalog ID.
+        model = {
+            "id": "row-id", "model": "new-default", "isDefault": True, "defaultReasoningEffort": "low",
+            "supportedReasoningEfforts": [{"reasoningEffort": "max"}, {"reasoningEffort": "ultra"}],
+        }
+        first = {"data": [{"isDefault": False}] * poll.MODEL_PAGE_LIMIT, "nextCursor": "next"}
+        rpc = unittest.mock.Mock(side_effect=[first, {"data": [model], "nextCursor": None}])
+        with unittest.mock.patch.object(host, "codex_rpc", return_value=nullcontext(rpc)):
+            self.assertEqual(host.codex_review_model("/work"), "new-default")
+        self.assertEqual(rpc.call_args_list, [
+            unittest.mock.call("model/list", {"limit": poll.MODEL_PAGE_LIMIT}),
+            unittest.mock.call("model/list", {"limit": poll.MODEL_PAGE_LIMIT, "cursor": "next"}),
+        ])
+
+    def test_codex_review_rejects_ambiguous_unsupported_or_malformed_models(self):
+        host = poll.Host()
+        model = {"isDefault": True, "model": "safe", "supportedReasoningEfforts": [{"reasoningEffort": "max"}]}
+        for rows, reason in (
+            ([], "No Codex subscription default"),
+            ([model, model], "Multiple"),
+            ([{**model, "isDefault": "true"}], "No Codex subscription default"),
+            ([{**model, "model": "--sentinel-secret"}], "Invalid Codex subscription model"),
+            ([{**model, "supportedReasoningEfforts": [{"reasoningEffort": "xhigh"}]}], "does not advertise max"),
+            ([{**model, "supportedReasoningEfforts": None}], "does not advertise max"),
+            ([None], "Invalid Codex model entry"),
+            (None, "Invalid Codex model list"),
+            ([model] * (poll.MODEL_PAGE_LIMIT + 1), "Invalid Codex model list"),
+        ):
+            rpc = unittest.mock.Mock(return_value={"data": rows})
+            with self.subTest(reason=reason), unittest.mock.patch.object(
+                host, "codex_rpc", return_value=nullcontext(rpc)
+            ):
+                with self.assertRaisesRegex(poll.PollError, reason) as error:
+                    host.codex_review_model("/work")
+                self.assertNotIn("sentinel-secret", str(error.exception))
+
+    def test_codex_review_bounds_model_pagination(self):
+        host = poll.Host()
+        for cursors, reason in (
+            (["same", "same"], "repeated"),
+            ([str(i) for i in range(poll.MAX_MODEL_PAGES)], "page limit"),
+        ):
+            rpc = unittest.mock.Mock(side_effect=[{"data": [], "nextCursor": cursor} for cursor in cursors])
+            with unittest.mock.patch.object(host, "codex_rpc", return_value=nullcontext(rpc)):
+                with self.assertRaisesRegex(poll.PollError, reason):
+                    host.codex_review_model("/work")
+            self.assertEqual(rpc.call_count, len(cursors))
 
     def test_codex_search_checks_usage_and_reads_every_page(self):
         host = poll.Host()
@@ -820,13 +913,13 @@ class HostTests(unittest.TestCase):
         }
         with unittest.mock.patch.object(host, "run", return_value=self.reply(launched)) as run:
             self.assertEqual(
-                host.launch(ORCA, "claude", "claude-opus-5-5", "xhigh", "Review x", cwd="/work"),
+                host.launch(ORCA, "claude", "default", "max", "Review x", cwd="/work"),
                 {"pane": "tab:leaf", "handle": "term_1", "worktree": WORKSPACE},
             )
         self.assertEqual(
             run.call_args.args[0],
             [
-                ORCA, "agent", "launch", "--agent", "claude", "--model", "claude-opus-5-5", "--effort", "xhigh",
+                ORCA, "agent", "launch", "--agent", "claude", "--model", "default", "--effort", "max",
                 "--surface", "terminal", "--prompt", "Review x", "--json",
             ],
         )

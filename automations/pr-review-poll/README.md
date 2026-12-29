@@ -33,12 +33,17 @@ Each run has three steps.
    review at once. Queued requests get the first available slots. A failed
    launch stays queued for retry.
 
-`REVIEW_AGENT`, `REVIEW_MODEL` and `REVIEW_EFFORT` choose the agent and default
-to `codex`, `gpt-6.2-sol` and `xhigh`. When Claude handles the poll, new and
-queued reviews configured for Codex start in Claude Opus 5.5 at `xhigh`.
-The next successful Codex poll restores the configured reviewer. If both
-polls fail, queued Codex and Claude reviews wait for a later run. Review tabs
-use the terminal surface so the dispatcher can track them.
+New reviews use the Codex subscription default at `max` effort. Orca requires a
+model to set effort, so the first review in each run reads the default from
+Codex's `model/list`. This follows subscription changes even when you have
+selected a different model locally. If Codex cannot identify one default with
+`max` support, the requests stay queued for the next run.
+
+When Claude handles the poll, new and queued Codex reviews use Claude Code's
+`default` model at `max`. The next successful Codex poll restores the configured
+reviewer. If both polls fail, queued Codex and Claude reviews wait for a later
+run. The dispatcher tracks terminal tabs and sends updates to the existing
+session without changing its model or effort.
 
 Review sessions never approve. When a pull request is ready, the agent sends a
 push notification if it can and waits; open its tab in Orca and ask it to
@@ -49,8 +54,7 @@ approve.
 - Linux with a systemd user manager.
 - Orca's local scheduler and an Orca workspace containing `REVIEW_CWD`.
 - For the primary poll, `codex` on the service's `PATH` and a ChatGPT account
-  with Slack connected to the same workspace and access to GPT-6.1 Terra and
-  GPT-6.2 Sol.
+  with Slack connected to the same workspace and access to GPT-6.1 Terra.
 - For fallback, `claude` on the service's `PATH` and Claude Code signed in to
   claude.ai with the Slack connector connected.
 - `gh` signed in with access to the organization.
@@ -82,9 +86,11 @@ ORCA_CLI_COMMAND=/absolute/path/to/orca-cli
 
 Set `ORCA_CLI_COMMAND` to the value of `$ORCA_CLI_COMMAND` in an Orca terminal.
 Outside Orca's terminals, `orca` on Linux usually starts the GNOME screen
-reader, and an older `orca-ide` may not have the agent commands. If upgrading
-and your environment file explicitly selects Claude for reviews, remove the
-three `REVIEW_*` overrides to adopt the new defaults.
+reader, and an older `orca-ide` may not have the agent commands.
+
+`REVIEW_AGENT` and `REVIEW_MODEL` can override the reviewer. Leave both unset
+to follow the Codex subscription default. Every review requests `max` effort.
+You can remove any old `REVIEW_EFFORT` setting because the poll ignores it.
 
 Replay the last day without starting sessions. It uses separate state and
 prints what it would do:
