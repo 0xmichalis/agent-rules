@@ -36,9 +36,21 @@
 * After an owned PR update, fast-forward a matching user checkout only when its
   state permits it; stop on divergence. Never reset or stash the user's work to
   force synchronization.
-* Once the task and feedback are handled, remove clean worktrees you created;
-  preserve branches needed by open PRs. Delete branches after an authorized PR
-  closure only when no checkout holds them and no unique work would be lost.
+* Once the task and feedback are handled, remove clean worktrees you created.
+  Preserve the head and base of every open PR. Delete a local PR branch after
+  closure or merge, with no checkout holding it and no unique work at risk.
+* When one of my PRs merges or closes without merging, delete my remote
+  source feature branch if it still exists, including on my forks. This is
+  standing permission. Check the actual source ref regardless of auto-delete
+  settings. An absent branch needs no action. Never delete a base, default,
+  protected, shared, checked-out or reused branch.
+* Immediately before deletion, confirm the PR is still closed or merged and
+  recheck ownership, source repository and ref. Require the tip to match the
+  PR's final head SHA and verify that the work remains recoverable from an
+  independent ref, such as GitHub's PR head.
+  Delete only that source ref with an explicit `--force-with-lease` pinned
+  to that SHA. Verify absence. Stop and report uncertainty or a rejected
+  lease without refreshing it.
 * Use published commit permalinks for precise code evidence. Keep human
   co-authorship; omit AI/model/session attribution unless the target project
   requires disclosure.
