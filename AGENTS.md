@@ -45,8 +45,10 @@
   in Orca. Preserve local work and commit signing. Read-only reviews need no
   checkout change.
 * Finish features and fixes with verified commits, a push and a PR. Analysis
-  returns findings; an explicit local-only request stays local. Check available
-  CI and review feedback before handing off.
+  returns findings. An explicit local-only request stays local. When you open
+  a PR, register your session immediately if supported (github-cli skill).
+  Own its feedback, CI, conflicts and cleanup through merge or closure.
+  Check available CI and review feedback before handing off.
 * Done means the outcome is observed: the original report no longer
   reproduces where it was seen, and every requested item, environment and
   repository is covered. After merge, finish or hand off the remaining steps
@@ -56,10 +58,10 @@
 * Post requested PR reviews inline, non-blocking notes included, and choose
   COMMENT, APPROVE or REQUEST_CHANGES from verified findings; the author
   resolves review threads. Then watch the PR unasked and re-review each push
-  or reply until it merges or closes. Wait for feedback on any open PR, yours
-  included, with `gh event listen` (github-cli skill) instead of polling. On
-  your own PRs, reply in every review thread, bots and declines included,
-  before resolving it; don't reply to bot quota or rate-limit notices. Omit
+  or reply until it merges or closes. Reuse an existing watch. For unwatched,
+  unregistered PRs use `gh event listen` (github-cli skill). Never poll.
+  On your own PRs, reply in every review thread, bots and declines included,
+  before resolving it. Don't reply to bot quota or rate-limit notices. Omit
   AI attribution unless the project requires it; preserve human credit.
 * Give complete runnable commands, one per fenced block, with absolute paths or
   directory flags. Write out every command for every target and step,
@@ -74,8 +76,8 @@
   project facts in their scoped memory. Don't edit the installed snapshot.
 * Keep sessions lean: every model call re-reads the whole conversation. Give
   broad code reading to a subagent when available and keep only its findings.
-  In a long session, suggest a new one before an unrelated task, and hand
-  review rounds on a PR you opened to a fresh session with a brief.
+  In a long session, suggest a new one before an unrelated task. Fresh workers
+  can help with review rounds. The registered session retains ownership.
 
 Load details only when needed, relative to `~/.agents/agent-rules/` after install:
 
