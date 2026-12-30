@@ -1,6 +1,6 @@
 ---
 name: github-cli
-description: Driving GitHub through the gh CLI — reading issues with comments, fetching PR reviews and inline review comments, replying inline via in_reply_to, waiting for PR feedback with gh event listen, and the REST workaround for gh pr edit's missing OAuth scope. Load when reading, responding to or waiting on GitHub issues and pull requests.
+description: Driving GitHub through the gh CLI — registering ownership of new PRs, reading issues with comments, fetching PR reviews and inline review comments, replying inline via in_reply_to, waiting for PR feedback with gh event listen, and the REST workaround for gh pr edit's missing OAuth scope. Load when opening, reading, responding to or waiting on GitHub issues and pull requests.
 ---
 
 # GitHub Guidelines
@@ -46,32 +46,53 @@ gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews | jq '.[].id, .[].user
 gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments | jq '.[].id, .[].body'
 ```
 
+## Registering a new PR
+
+If the helper is installed, register immediately after opening a PR. Use
+the creating session and the PR branch checkout. Confirm `gh pr view`
+selects the PR you just opened.
+
+```bash
+"$HOME/.local/bin/pr-owner" register "$(gh pr view --json url --jq .url)"
+```
+
+Confirm registration succeeded and read the current PR for any changes
+during setup. Use the existing watch for registered PRs. Route subsequent
+feedback to the registered session even when it is idle or busy. Never start
+a second listener or take over because of a timeout or failed delivery.
+If the helper is absent or registration fails, check for an existing owner
+or listener before using the fallback below.
+
 ## Waiting for PR feedback
 
-After pushing or posting, wait for the next comment, review, push, merge or
-close instead of polling:
+For an unregistered PR without an existing watch, use this fallback from
+the PR branch checkout. When reviewing without a checkout, pass the exact
+PR URL to `--resource`.
 
 ```bash
 gh event listen --timeout 90m \
-  --resource https://github.com/<owner>/<repo>/pull/<pr> \
-  --event com.github.pull_request.comment.created.v1,com.github.pull_request.review.submitted.v1,com.github.pull_request.head.changed.v1,com.github.pull_request.state.changed.v1
+  --resource "$(gh pr view --json url --jq .url)" \
+  --event com.github.pull_request.comment.created.v1 \
+  --event com.github.pull_request.review.submitted.v1 \
+  --event com.github.pull_request.head.changed.v1 \
+  --event com.github.pull_request.state.changed.v1 \
+  --event com.github.pull_request.merge_conflict.v1 \
+  --event com.github.pull_request.check_suite.status.changed.v1
 ```
 
-* Start it after your own pushes and replies, which also trigger it. Once it
-  prints `Listening for events.`, read the PR: earlier activity is not replayed.
-* It exits on the first event. Read the PR, handle what is new, then start it
-  again. Stop when the PR merges or closes.
-* Exit status 8 is the timeout. Read the PR, then restart if you are reviewing
-  it; on your own PR, report its state and stop.
+* Read the PR after every attachment or reconnect. GitHub does not replay
+  earlier activity. Your own pushes and replies can also trigger events.
+* The command exits on the first event or with status 8 on timeout. In both
+  cases read the live PR, handle outstanding work and restart the listener
+  while the PR remains open and unregistered. Never poll. Stop on confirmed
+  merge or closure and follow the Git cleanup rules for your own PRs.
 * Inline comments and thread replies arrive as `review.submitted`.
-* CI results do not trigger it. Read `gh pr checks <pr>` too, or add
-  `com.github.pull_request.check_suite.status.changed.v1`, which fires once per
-  check suite.
-* In Claude Code, run it with `run_in_background`; its exit wakes the session.
-  Codex does not wake after its turn ends, so wait on the running command
-  within the turn.
+* Each completed check suite can emit its own event. Read `gh pr checks` on
+  the PR branch to see the full result for the current head.
+* In Claude Code, use `run_in_background` so listener exit wakes the session.
+  In Codex, wait on the fallback command within the turn.
 * `gh event` is a github.com preview for enabled accounts. If it is missing or
-  refused, read the PR before handoff instead.
+  refused, read the PR and report the monitoring gap before handoff.
 
 ## Writing
 

@@ -24,6 +24,16 @@
 * A fix to a PR you maintain includes pushing the update. A request for a local
   commit without publication stays local. Existing user instructions control
   whether an unrelated branch should be published.
+* Route follow-up to the session that registered the PR, even while busy or
+  idle. Fresh workers can assist that session without taking ownership.
+  A fallback may handle an unowned PR or take over after confirming that the
+  registered session closed and released the PR. A timeout or delivery
+  failure leaves ownership intact.
+* On each notification, read the live PR and reconcile outstanding work.
+  Address new comments, reviews, CI failures and conflicts through closure.
+  Check for work in progress or already handled before replying or pushing.
+  On confirmed merge or closure, stop watching and complete the applicable
+  worktree and branch cleanup below. Report any remaining blocker.
 * Review the current PR head, not an assumed matching local checkout. Look
   outside the diff: other readers of changed data and APIs, stored data and
   rollback, library behavior at the pinned version, deploy order, alerts, and
