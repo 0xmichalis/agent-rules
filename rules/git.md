@@ -6,9 +6,17 @@
   on an existing one rather than opening a duplicate.
 * Never move or delete a branch held by another worktree. Stage relevant files
   explicitly, retain signing and avoid direct pushes to protected branches.
-* Keep meaningful commits self-contained. Fold corrections into their owning
-  commits when appropriate. Rewrite published history only when authorized,
-  on an owned branch, with an explicit lease; preserve other people's commits.
+* Before opening or updating a PR, review the commits from the merge base to
+  the head. Group each logical change with its tests. Fold fixes, renames and
+  removals of work introduced in the same PR into the commit that introduced
+  it. Drop superseded versions and empty commits. Each commit should stand on
+  its own without a later correction.
+* Preserve authorship, signing and other people's commits. Verify the final
+  tree matches the intended result and run relevant checks at each step.
+  Rewrite published history only when authorized, on an owned branch, with
+  an explicit lease pinned to the original remote tip. If folding a fix into
+  a published commit needs authorization you lack, prepare and test the fix
+  locally, then ask before rewriting or publishing it.
 * When pushing a rebased PR branch to my fork, also fast-forward the fork's
   `main` to the latest upstream `main`. Push both refs atomically when
   supported and verify both remote tips. Never force the fork's `main`.
