@@ -9,6 +9,10 @@
 * Keep meaningful commits self-contained. Fold corrections into their owning
   commits when appropriate. Rewrite published history only when authorized,
   on an owned branch, with an explicit lease; preserve other people's commits.
+* When pushing a rebased PR branch to my fork, also fast-forward the fork's
+  `main` to the latest upstream `main`. Push both refs atomically when
+  supported and verify both remote tips. Never force the fork's `main`.
+  If it has fork-only commits, preserve them and report the divergence.
 * A fix to a PR you maintain includes pushing the update. A request for a local
   commit without publication stays local. Existing user instructions control
   whether an unrelated branch should be published.
