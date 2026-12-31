@@ -45,11 +45,13 @@
   in Orca. Preserve local work and commit signing. Read-only reviews need no
   checkout change.
 * Finish features and fixes with verified commits, a push and a PR. Open PRs
-  without asking for approval, including in public repositories. Analysis
-  returns findings. An explicit local-only request stays local. When you open
-  a PR, register your session immediately if supported (github-cli skill).
-  Own its feedback, CI, conflicts and cleanup through merge or closure.
-  Check available CI and review feedback before handing off.
+  without asking for approval, including in public repositories. Follow the
+  [Git rules](rules/git.md) to publish verified fixes to my existing open PRs
+  without asking again.
+  Analysis returns findings. An explicit local-only request stays local.
+  When you open a PR, register your session immediately if supported
+  (github-cli skill). Own its feedback, CI, conflicts and cleanup through
+  merge or closure. Check available CI and review feedback before handing off.
 * Done means the outcome is observed: the original report no longer
   reproduces where it was seen, and every requested item, environment and
   repository is covered. After merge, finish or hand off the remaining steps

@@ -13,17 +13,20 @@
   its own without a later correction.
 * Preserve authorship, signing and other people's commits. Verify the final
   tree matches the intended result and run relevant checks at each step.
-  Rewrite published history only when authorized, on an owned branch, with
-  an explicit lease pinned to the original remote tip. If folding a fix into
-  a published commit needs authorization you lack, prepare and test the fix
-  locally, then ask before rewriting or publishing it.
+* For my existing open PRs, publish verified in-scope fixes without further
+  approval, including folding corrections into published commits. Verify
+  I own the PR and source branch. Check that the branch is writable,
+  unprotected, non-default and unshared, with no unpublished work at risk.
+  Honor local-only requests. Publish unrelated work only as instructed.
+* Other rewrites of published history require authorization. Rewrite a
+  remote branch only if I own it. Recheck its tip immediately before pushing.
+  Pin `--force-with-lease` to the original full remote SHA for that branch
+  only. Stop on a changed tip or rejected push. Never refresh the lease or
+  force unconditionally.
 * When pushing a rebased PR branch to my fork, also fast-forward the fork's
   `main` to the latest upstream `main`. Push both refs atomically when
   supported and verify both remote tips. Never force the fork's `main`.
   If it has fork-only commits, preserve them and report the divergence.
-* A fix to a PR you maintain includes pushing the update. A request for a local
-  commit without publication stays local. Existing user instructions control
-  whether an unrelated branch should be published.
 * Route follow-up to the session that registered the PR, even while busy or
   idle. Fresh workers can assist that session without taking ownership.
   A fallback may handle an unowned PR or take over after confirming that the
