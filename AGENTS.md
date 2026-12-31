@@ -44,7 +44,8 @@
   default branch. Fetch the correct base first; prefer Orca-managed worktrees
   in Orca. Preserve local work and commit signing. Read-only reviews need no
   checkout change.
-* Finish features and fixes with verified commits, a push and a PR. Analysis
+* Finish features and fixes with verified commits, a push and a PR. Open PRs
+  without asking for approval, including in public repositories. Analysis
   returns findings. An explicit local-only request stays local. When you open
   a PR, register your session immediately if supported (github-cli skill).
   Own its feedback, CI, conflicts and cleanup through merge or closure.
