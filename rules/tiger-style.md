@@ -1,26 +1,23 @@
 # Tiger Style
 
-Use [Tiger Style](https://tigerstyle.dev/) to prioritize safety, performance and
-developer experience, in that order.
+Prioritize safety, performance and developer experience in that order.
 
-* Set explicit limits on bytes, work items, queues, concurrent operations,
-  retries and elapsed time where those resources can grow. Derive limits from
-  provider contracts or representative workloads. Define what happens at the
-  limit, and require progress in pagination and other repeated work.
-* Validate external data before expensive work or state changes. Encode
-  invariants in types where practical and use assertions for programmer errors.
-  Handle operating failures explicitly, including the effects of cancellation,
-  retries and partial writes. Check persisted data when reading it back.
-* Keep control flow and state transitions easy to trace. Prefer direct data
-  flow, small interfaces and existing dependencies that meet the contract.
-  Exercise the limit, the first rejected value and relevant failure paths.
-* Estimate the dominant network, storage, memory and CPU costs. Batch work
-  where fixed costs dominate and reuse data already fetched or parsed. Verify
-  performance claims on representative optimized builds and follow the
-  [performance scout guidance](performance-scout.md) where applicable.
-* Follow the language and repository conventions. Use fixed-width values when
-  an interface requires exact widths, and choose allocation and data layout
-  based on the runtime's needs and measurements.
+* Bound bytes, items, queues, concurrency, retries and elapsed time using
+  provider contracts or representative workloads. Define behavior at each
+  limit. Require progress in loops and pagination.
+* Validate inputs before costly work or mutations. Express invariants in
+  types where practical. Assert programmer errors. Handle operational
+  failures, cancellation, retries and partial writes. Verify persisted data
+  on read.
+* Keep state transitions and data flow explicit. Prefer small interfaces
+  and suitable existing dependencies. Test limits, the first rejected
+  value and failure paths.
+* Estimate network, storage, memory and CPU costs. Batch work when fixed
+  costs dominate. Reuse fetched or parsed data. Measure optimized builds
+  on representative workloads.
+  Use the [performance scout](performance-scout.md) when applicable.
+* Follow local conventions. Use fixed widths where interfaces require them.
+  Base allocation and layout on runtime needs and measurements.
 
-See the [TigerBeetle guide](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md)
-for detailed rationale.
+See [Tiger Style](https://tigerstyle.dev/) and the
+[TigerBeetle guide](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md).
