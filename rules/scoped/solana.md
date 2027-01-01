@@ -6,34 +6,26 @@ paths:
 
 # Solana programs
 
-* Verify limits and feature activation against the target cluster and pinned
-  SDK. Don't encode remembered transaction sizes, CU limits or CPI limits as
-  permanent assumptions.
-* Establish account ownership, type/version, signer authority, writable status
-  and relationships before mutation. Typed Anchor wrappers perform some of
-  these checks; inspect their actual guarantees instead of duplicating them or
-  assuming unchecked accounts are validated.
-* Validate read-only reference accounts too. Reject aliasing when accounts must
-  be distinct. Document the concrete validation behind every `CHECK` comment.
-* Prefer framework constraints for initialization, ownership, relationships and
-  PDA seeds. Derive canonical bumps during initialization and validate stored
-  bumps thereafter. Bind authority domains explicitly; never trust a supplied
-  address or bump without validation.
-* Authorize state transitions. Test initialization and reinitialization paths,
-  including `init_if_needed`. Verify close/revival behavior against the pinned
-  Anchor implementation; avoid relying on a historical discriminator mechanism.
-* Validate CPI program IDs and the authority granted by signer seeds. Respect
-  the target runtime's call restrictions and revalidate affected state when
-  necessary after external execution.
-* Use checked arithmetic for critical values and handle errors explicitly.
-  Enable overflow checks in deployment profiles. Choose rounding direction from
-  the economic invariant; silent saturation and unconditional flooring can both
-  be wrong.
-* Test hostile accounts, missing signers, substitution, duplicate mutable
-  accounts, reinitialization, malformed layouts, arithmetic boundaries, oracle
-  manipulation and invalid state transitions. Prove the authorization and value
-  conservation properties, not only the happy path.
+* Check feature activation and transaction, CU and CPI limits against the
+  target cluster and pinned SDK.
+* Before mutation validate owners, types, versions, signer authority,
+  writability and relationships, including read-only references. Reject
+  forbidden aliases. Verify Anchor wrapper guarantees. Document the actual
+  validation in every `CHECK` comment.
+* Prefer framework constraints for initialization, ownership, relationships
+  and PDA seeds. Derive canonical bumps at initialization. Validate stored
+  bumps and all supplied addresses and bumps. Bind authority domains explicitly.
+* Authorize transitions. Test initialization, reinitialization and
+  `init_if_needed`. Verify close and revival against pinned Anchor behavior.
+* Validate CPI program IDs and signer seed authority. Respect runtime call
+  restrictions and revalidate affected state as needed afterward.
+* Use checked arithmetic for critical values. Handle errors and enable
+  overflow checks in deployment profiles. Derive rounding from economic
+  invariants. Avoid silent saturation and blanket flooring.
+* Test hostile or substituted accounts, missing signers, duplicate mutable
+  accounts, malformed layouts, arithmetic limits, oracle manipulation and
+  invalid transitions. Prove authorization and value conservation.
 
-References: [Anchor](https://www.anchor-lang.com/docs),
-[account wrappers](https://www.anchor-lang.com/docs/references/account-types),
-[Sealevel attacks](https://github.com/coral-xyz/sealevel-attacks).
+See [Anchor](https://www.anchor-lang.com/docs),
+[account wrappers](https://www.anchor-lang.com/docs/references/account-types)
+and [Sealevel attacks](https://github.com/coral-xyz/sealevel-attacks).
