@@ -45,8 +45,10 @@ resolve under `~/.agents/agent-rules/`.
 * For features and fixes, verify, commit, push and open PRs without asking,
   even in public repos. Follow the Git rules to publish verified fixes to my
   open PRs without further approval. Register new PRs immediately via
-  [github-cli](skills/github-cli/SKILL.md) where supported. Own feedback, CI,
-  conflicts and cleanup through closure. Watch reviewed PRs too. Never poll.
+  [github-cli](skills/github-cli/SKILL.md) where supported. While working,
+  use `gh event listen` for each PR you own, even when registered. Own
+  feedback, CI, conflicts and cleanup through closure. Watch reviewed PRs
+  too. Never poll.
 * Read [Tiger Style](rules/tiger-style.md) before the first code edit or review
   finding. Check every point. Follow the [test pyramid](rules/testing.md),
   run relevant checks and state verification gaps. Don't invent tests for
