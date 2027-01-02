@@ -35,8 +35,13 @@ the creating session on its branch, register if the helper is installed.
 "$HOME/.local/bin/pr-owner" register "$(gh pr view --json url --jq .url)"
 ```
 
-Verify with `pr-owner list` that the exact URL maps to your session and
-reread the PR. A timeout or failed delivery never transfers ownership.
+Verify that the exact URL maps to your session, then reread the PR.
+
+```bash
+"$HOME/.local/bin/pr-owner" list
+```
+
+A timeout or failed delivery never transfers ownership.
 If registration fails or the helper is missing, check for an existing owner
 and watch first. Use the listener below for your unregistered PRs. Never
 take over another owner's PR. For a separate review assignment, reuse its
@@ -74,11 +79,13 @@ gh event listen --timeout 90m \
   reread the PR, handle missed updates and rearm as needed while working
   and the PR is open. Never poll, detach a daemon or extend a turn just to
   keep listening.
-* Before yielding, stop the listener and check live state once more. On
-  confirmed closure or merge, stop and follow
+* Before yielding, confirm what will watch each owned or reviewed PR while
+  idle. Report gaps at handoff if no watch survives or the github.com
+  preview is unavailable. Stop the listener and make one final live check.
+  Changes the monitor sees between that check and idle can go unseen until
+  the next event or live check. Reconcile again on resume.
+* On confirmed closure or merge, stop listening and follow
   [Git cleanup](../../rules/git.md#cleanup) for your PRs.
-* If the github.com preview is missing or denied, read the PR and report
-  the monitoring gap before handoff.
 
 ## Write
 

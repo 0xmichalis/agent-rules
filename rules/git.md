@@ -52,10 +52,12 @@
   including registered PRs. Reuse a matching listener. Check live state
   on attach, reconnect, event, timeout and before yielding. Handle missed
   feedback, CI failures and conflicts. Check work done or underway first.
-* Watch reviewed PRs through merge or closure. Reuse existing watches and
-  re-review each push or reply. A review assignment is separate from PR
-  ownership. Never poll. Check CI and reviews before handoff. Wait for
-  automated reviews of the current head before merging.
+* Watch owned and reviewed PRs through merge or closure. Reuse existing
+  watches. Report gaps at handoff if no watch continues while idle.
+  Changes just before idle can be missed, so recheck on resume. Never poll.
+* A review assignment is separate from PR ownership. Re-review each push
+  or reply. Check CI and reviews before handoff. Wait for automated reviews
+  of the current head before merging.
 
 ## Cleanup
 
