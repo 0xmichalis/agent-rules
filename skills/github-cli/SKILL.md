@@ -35,16 +35,25 @@ the creating session on its branch, register if the helper is installed.
 "$HOME/.local/bin/pr-owner" register "$(gh pr view --json url --jq .url)"
 ```
 
-Verify registration and reread the PR. Route feedback to the registered
-session even if idle, busy or unreachable. A timeout or failed delivery
-never transfers ownership. If registration fails or the helper is missing,
-check for an existing owner or listener first.
+Verify with `pr-owner list` that the exact URL maps to your session and
+reread the PR. A timeout or failed delivery never transfers ownership.
+If registration fails or the helper is missing, check for an existing owner
+and watch first. Use the listener below for your unregistered PRs. Never
+take over another owner's PR. For a separate review assignment, reuse its
+watch or listen for review updates without changing ownership.
+
+The five-minute monitor keeps tracking and checks the registered session
+before delivery. While that session is working, the monitor skips dispatch
+without queuing or replaying those changes. Once idle, the session receives
+new meaningful updates. If activity is unknown, the monitor preserves
+pending work and verifies activity before sending.
 
 ## Wait for feedback
 
-Only listen for an unregistered PR without a watch. Outside a branch
-checkout, pass its exact URL to `--resource`. In Claude Code use
-`run_in_background`. In Codex wait within the turn.
+While working, run one bounded `gh event listen` per open PR you own,
+even after registration. Reuse a matching listener. Use the PR branch
+checkout or pass the exact PR URL to `--resource`. In Claude Code use
+`run_in_background`. In Codex keep the command within the turn.
 
 ```bash
 gh event listen --timeout 90m \
@@ -57,11 +66,16 @@ gh event listen --timeout 90m \
   --event com.github.pull_request.check_suite.status.changed.v1
 ```
 
-* Read live state on every attach and reconnect. GitHub skips earlier events.
-  Your own work can trigger events. Inline comments and replies arrive as
-  `review.submitted`. Suites finish separately. Check the head with `gh pr checks`.
-* On the first event or timeout (exit 8), reread, act and listen again while
-  open and unregistered. Never poll. On closure or merge, stop and follow
+* Read live state on every attach, reconnect and notification. GitHub skips
+  earlier events and can deliver duplicates. Check the head, reviews,
+  conversation comments, inline threads and replies, CI, conflicts and PR
+  state. Suites finish separately. Use `gh pr checks` for the full result.
+* The command exits on the first event or timeout (exit 8). In either case,
+  reread the PR, handle missed updates and rearm as needed while working
+  and the PR is open. Never poll, detach a daemon or extend a turn just to
+  keep listening.
+* Before yielding, stop the listener and check live state once more. On
+  confirmed closure or merge, stop and follow
   [Git cleanup](../../rules/git.md#cleanup) for your PRs.
 * If the github.com preview is missing or denied, read the PR and report
   the monitoring gap before handoff.

@@ -48,12 +48,14 @@
 * On your PRs, reply with evidence in every thread before resolving,
   including automated and declined findings. Reply without asking. Avoid
   duplicates and skip quota and rate-limit notices.
-* Watch opened and reviewed PRs through merge or closure. Reuse existing
-  watches. For unwatched, unregistered PRs use `gh event listen`. Never poll.
-  Re-review each push or reply. On every notification read live state, check
-  work already done or underway and handle feedback, CI failures and conflicts.
-  Check CI and reviews before handoff. Wait for automated reviews of the
-  current head before merging.
+* While working, keep one bounded `gh event listen` per open PR you own,
+  including registered PRs. Reuse a matching listener. Check live state
+  on attach, reconnect, event, timeout and before yielding. Handle missed
+  feedback, CI failures and conflicts. Check work done or underway first.
+* Watch reviewed PRs through merge or closure. Reuse existing watches and
+  re-review each push or reply. A review assignment is separate from PR
+  ownership. Never poll. Check CI and reviews before handoff. Wait for
+  automated reviews of the current head before merging.
 
 ## Cleanup
 
